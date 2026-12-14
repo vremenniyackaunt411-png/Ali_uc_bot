@@ -31,7 +31,7 @@ def keep_alive():
 # ==========================================
 TOKEN = os.environ.get(
     "BOT_TOKEN",
-    "8685830202:AAEulXqhwGL0y9N-saKSCBgcjfm0UtWIU"
+    "8685830202:AAEn2TuQ5hzYvl7WWoQM3Q6JISu0eMz9KJk"
 )
 
 ADMIN_ID = 6871575684
