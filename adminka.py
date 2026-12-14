@@ -31,7 +31,7 @@ def keep_alive():
 # ==========================================
 TOKEN = os.environ.get(
     "BOT_TOKEN",
-    "8685830202:AAFRewRHswBbT-cNufJKqy9t9YIKBDyUMSo"
+    "8685830202:AAEulXqhwGL0y9N-saKSCBgcjfm0UtWIU"
 )
 
 ADMIN_ID = 6871575684
@@ -56,7 +56,12 @@ DEFAULT_BAD_WORDS = [
     'далбаёб', 'апата г', 'апата мег', 'очата г', 'очата мег',
     'отата г', 'отата мег', 'suka', 'su4ka', 'мегом', 'ksti',
     'o4ata m', 'apata m', 'керм', 'kerm', 'мехарм', 'мехарам',
-    'gom', 'гойда', 'кси м', 'goyda', 'ксти'
+    'gom', 'гойда', 'кси м', 'goyda', 'ксти', 'kst', 'керш',
+    'alaysiz qizlar va yigitlar', 'samarqanddan kim bor',
+    'похуй', 'нахуй', "tashqi ko'rinishimni 1",
+    'kim meni halol baholaydi', 'ksi m', 'bu yerda erkaklar bormi',
+    'кунт б', 'динахуй', 'динахуи', 'дина хуй', 'naxuy', 'hammaga xayrli kech',
+    'модарта г', 'далбаëб', 'кста', 'кери ма', 'ба керм'
 ]
 
 # ==========================================
@@ -100,13 +105,24 @@ SETTINGS = load_settings()
 
 
 def load_bad_words():
+    saved_words = []
+
     if os.path.exists(FILE_BAD_WORDS):
         with open(FILE_BAD_WORDS, "r", encoding="utf-8") as f:
             try:
-                return json.load(f)
+                loaded = json.load(f)
+                if isinstance(loaded, list):
+                    saved_words = loaded
             except:
-                return DEFAULT_BAD_WORDS.copy()
-    return DEFAULT_BAD_WORDS.copy()
+                saved_words = []
+
+    # Калимаҳои пешина нигоҳ дошта мешаванд ва рӯйхати нав илова мегардад.
+    merged = list(saved_words)
+    for word in DEFAULT_BAD_WORDS:
+        if word not in merged:
+            merged.append(word)
+
+    return merged
 
 
 def save_bad_words(words_list):
@@ -115,6 +131,7 @@ def save_bad_words(words_list):
 
 
 BAD_WORDS = load_bad_words()
+save_bad_words(BAD_WORDS)
 
 
 # ==========================================
@@ -226,7 +243,7 @@ def cleanup_qa():
 cleanup_qa()
 
 
-def find_qa_match(text):
+def find_qa_match(text, group_id=None):
     """
     Саволу ҷавоби дастиро меёбад.
 
@@ -260,6 +277,10 @@ def find_qa_match(text):
         return None
 
     for item in QA_DATA:
+
+        item_group_id = item.get("group_id")
+        if item_group_id not in (None, "", "GLOBAL", str(group_id)):
+            continue
 
         question = item.get(
             "question",
@@ -495,32 +516,30 @@ def is_user_admin(chat_id, user_id, sender_chat=None):
     return False
 
 
+def normalize_bad_word_text(value):
+    if not value:
+        return ""
+
+    value = str(value).lower()
+
+    # Нишонаҳои ноаён (zero-width/BOM ва монанди инҳо)-ро хориҷ мекунад,
+    # то бо гузоштани онҳо филтрро давр зада натавонанд.
+    value = ''.join(
+        ch for ch in value
+        if ch not in ('\ufeff', '\u200b', '\u200c', '\u200d', '\u2060', '\u00ad')
+    )
+
+    return re.sub(r'\s+', ' ', value).strip()
+
+
 def has_bad_words(text):
 
-    text_lower = text.lower()
+    text_lower = normalize_bad_word_text(text)
 
     for word in BAD_WORDS:
-
-        if word == 'кун':
-
-            if re.search(
-                r'\bкун(ӣ|и)?\b',
-                text_lower
-            ):
-                return True
-
-        elif word == 'кс':
-
-            if re.search(
-                r'\bкс\b',
-                text_lower
-            ):
-                return True
-
-        else:
-
-            if word in text_lower:
-                return True
+        normalized_word = normalize_bad_word_text(word)
+        if normalized_word and normalized_word in text_lower:
+            return True
 
     return False
 
@@ -637,6 +656,8 @@ def send_main_menu(
     chat_id,
     user_id
 ):
+
+    global BOT_USERNAME
 
     markup = telebot.types.InlineKeyboardMarkup()
 
@@ -1426,6 +1447,11 @@ def callback_inline(call):
             callback_data="admin_control_qa"
         )
 
+        btn_group_reply = telebot.types.InlineKeyboardButton(
+            "3. Танзими ҷавобдиҳӣ барои гурӯҳ 🎯",
+            callback_data="admin_group_reply_settings"
+        )
+
         btn_cancel = telebot.types.InlineKeyboardButton(
             "❌ Бекор кардан",
             callback_data="main_menu"
@@ -1434,6 +1460,7 @@ def callback_inline(call):
         markup.add(
             btn_add_qa,
             btn_control_qa,
+            btn_group_reply,
             btn_cancel
         )
 
@@ -1458,13 +1485,22 @@ def callback_inline(call):
 
     elif call.data == "admin_add_qa":
 
-        admin_states[user_id] = {
-            "action": "wait_qa_question"
-        }
+        groups = load_groups()
+        markup = telebot.types.InlineKeyboardMarkup(row_width=1)
 
-        markup = telebot.types.InlineKeyboardMarkup()
+        for g_id, g_name in groups.items():
+            markup.add(
+                telebot.types.InlineKeyboardButton(
+                    f"👥 {g_name}",
+                    callback_data=f"admin_add_qa_group_{g_id}"
+                )
+            )
 
         markup.add(
+            telebot.types.InlineKeyboardButton(
+                "🌐 Барои ҳамаи гурӯҳҳо (умумӣ)",
+                callback_data="admin_add_qa_group_GLOBAL"
+            ),
             telebot.types.InlineKeyboardButton(
                 "❌ Бекор кардан",
                 callback_data="admin_hudomez_menu"
@@ -1475,16 +1511,104 @@ def callback_inline(call):
             chat_id=chat_id,
             message_id=call.message.message_id,
             text=(
-                "❓ <b>Саволро нависед:</b>\n\n"
-                "<i>Мисол: салом</i>"
+                "👥 <b>Гурӯҳро интихоб кунед:</b>\n\n"
+                "Саволу ҷавоби нав танҳо дар гурӯҳи интихобшуда фаъол мешавад."
             ),
             parse_mode="HTML",
             reply_markup=markup
         )
 
-        bot.answer_callback_query(
-            call.id
+        bot.answer_callback_query(call.id)
+
+    elif call.data.startswith("admin_add_qa_group_"):
+
+        selected_group = call.data.replace("admin_add_qa_group_", "", 1)
+        groups = load_groups()
+        selected_name = (
+            "Ҳамаи гурӯҳҳо" if selected_group == "GLOBAL"
+            else groups.get(selected_group, "Гурӯҳи интихобшуда")
         )
+
+        admin_states[user_id] = {
+            "action": "wait_qa_question",
+            "group_id": selected_group,
+            "group_name": selected_name
+        }
+
+        markup = telebot.types.InlineKeyboardMarkup()
+        markup.add(telebot.types.InlineKeyboardButton(
+            "❌ Бекор кардан", callback_data="admin_hudomez_menu"
+        ))
+
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            text=(
+                f"👥 Гурӯҳ: <b>{escape_html(selected_name)}</b>\n\n"
+                "❓ <b>Калима ё ибораи калидиро нависед:</b>\n"
+                "<i>Мисол: салом, аҳволат чӣ хел</i>"
+            ),
+            parse_mode="HTML",
+            reply_markup=markup
+        )
+        bot.answer_callback_query(call.id)
+
+    elif call.data == "admin_group_reply_settings":
+
+        groups = load_groups()
+        markup = telebot.types.InlineKeyboardMarkup(row_width=1)
+        for g_id, g_name in groups.items():
+            markup.add(telebot.types.InlineKeyboardButton(
+                f"👥 {g_name}",
+                callback_data=f"admin_reply_settings_group_{g_id}"
+            ))
+        markup.add(telebot.types.InlineKeyboardButton(
+            "❌ Бекор кардан", callback_data="admin_hudomez_menu"
+        ))
+
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            text=(
+                "🎯 <b>Танзими ҷавобдиҳӣ:</b>\n\n"
+                "Гурӯҳеро интихоб кунед, ки барои он шумораи калимаҳои мувофиқ танзим шавад."
+            ),
+            parse_mode="HTML",
+            reply_markup=markup
+        )
+        bot.answer_callback_query(call.id)
+
+    elif call.data.startswith("admin_reply_settings_group_"):
+
+        selected_group = call.data.replace("admin_reply_settings_group_", "", 1)
+        groups = load_groups()
+        selected_name = groups.get(selected_group, "Гурӯҳ")
+        group_limits = SETTINGS.get("group_min_words_match", {})
+        current_limit = group_limits.get(selected_group, SETTINGS.get("min_words_match", 2))
+
+        admin_states[user_id] = {
+            "action": "wait_group_match_limit",
+            "group_id": selected_group,
+            "group_name": selected_name
+        }
+
+        markup = telebot.types.InlineKeyboardMarkup()
+        markup.add(telebot.types.InlineKeyboardButton(
+            "❌ Бекор кардан", callback_data="admin_hudomez_menu"
+        ))
+        bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            text=(
+                f"👥 Гурӯҳ: <b>{escape_html(selected_name)}</b>\n"
+                f"⚙️ Ҳадди ҳозира: <b>{current_limit}</b> калима\n\n"
+                "🔢 Акнун шумораи ҳадди ақали калимаҳои мувофиқро нависед "
+                "(масалан: 1, 2 ё 3):"
+            ),
+            parse_mode="HTML",
+            reply_markup=markup
+        )
+        bot.answer_callback_query(call.id)
 
     # ======================================
     # ИДОРАИ САВОЛУ ҶАВОБ
@@ -3251,7 +3375,9 @@ def chat(message):
 
                     admin_states[user_id] = {
                         "action": "wait_qa_answer",
-                        "question": q_text
+                        "question": q_text,
+                        "group_id": admin_states[user_id].get("group_id", "GLOBAL"),
+                        "group_name": admin_states[user_id].get("group_name", "Ҳамаи гурӯҳҳо")
                     }
 
                     bot.send_message(
@@ -3301,7 +3427,9 @@ def chat(message):
                     admin_states[user_id] = {
                         "action": "wait_qa_limit",
                         "question": q_text,
-                        "answer": a_text
+                        "answer": a_text,
+                        "group_id": admin_states[user_id].get("group_id", "GLOBAL"),
+                        "group_name": admin_states[user_id].get("group_name", "Ҳамаи гурӯҳҳо")
                     }
 
                     bot.send_message(
@@ -3341,6 +3469,8 @@ def chat(message):
                         a_text = admin_states[user_id][
                             "answer"
                         ]
+                        selected_group_id = admin_states[user_id].get("group_id", "GLOBAL")
+                        selected_group_name = admin_states[user_id].get("group_name", "Ҳамаи гурӯҳҳо")
 
                         # ==================================
                         # САВОЛУ ҶАВОБ ДАР БАЗАИ АЛОҲИДА
@@ -3349,6 +3479,8 @@ def chat(message):
                         QA_DATA.append({
                             "question": q_text,
                             "answer": a_text,
+                            "group_id": selected_group_id,
+                            "group_name": selected_group_name,
                             "time": time.time(),
                             "use_count": 0,
                             "max_uses": limit_count
@@ -3402,6 +3534,35 @@ def chat(message):
                 # ==========================
                 # MATCH LIMIT
                 # ==========================
+
+                elif action == "wait_group_match_limit":
+
+                    try:
+                        match_val = int(message.text.strip())
+                        if match_val < 1:
+                            raise ValueError
+
+                        group_id = admin_states[user_id]["group_id"]
+                        group_name = admin_states[user_id].get("group_name", "Гурӯҳ")
+                        SETTINGS.setdefault("group_min_words_match", {})
+                        SETTINGS["group_min_words_match"][str(group_id)] = match_val
+                        save_settings(SETTINGS)
+                        admin_states.pop(user_id, None)
+
+                        markup = telebot.types.InlineKeyboardMarkup()
+                        markup.add(telebot.types.InlineKeyboardButton(
+                            "⚡ Ба менюи Худомӯзӣ", callback_data="admin_hudomez_menu"
+                        ))
+                        bot.send_message(
+                            chat_id,
+                            f"✅ Танзими гурӯҳи <b>{escape_html(group_name)}</b> қабул шуд!\n\n"
+                            f"Бот акнун барои ҷавоб додан бояд камаш <b>{match_val}</b> калимаи мувофиқ ёбад.",
+                            parse_mode="HTML",
+                            reply_markup=markup
+                        )
+                    except (ValueError, AttributeError):
+                        bot.send_message(chat_id, "⚠️ Танҳо рақами бутуни аз 0 калон нависед (масалан: 2).")
+                    return
 
                 elif action == "wait_match_limit":
 
@@ -3568,9 +3729,10 @@ def chat(message):
 
                     try:
 
-                        bot.send_message(
-                            group_id,
-                            message.text
+                        bot.copy_message(
+                            chat_id=int(group_id),
+                            from_chat_id=chat_id,
+                            message_id=message.message_id
                         )
 
                         admin_states.pop(
@@ -4125,7 +4287,8 @@ def chat(message):
             cleanup_qa()
 
             matched_qa = find_qa_match(
-                qa_text
+                qa_text,
+                group_id=message.chat.id
             )
 
             if matched_qa:
@@ -4221,7 +4384,7 @@ def chat(message):
                 and not has_link(javob)
             ):
 
-                global_key = "GLOBAL"
+                global_key = str(message.chat.id)
 
                 if global_key not in ANSWERS:
                     ANSWERS[global_key] = {}
@@ -4251,10 +4414,10 @@ def chat(message):
         # ҶАВОБИ БОТ
         # ==================================
 
-        if (
-            "GLOBAL" in ANSWERS
-            and ANSWERS["GLOBAL"]
-        ):
+        group_answer_key = str(message.chat.id)
+        active_answers = ANSWERS.get(group_answer_key) or ANSWERS.get("GLOBAL", {})
+
+        if active_answers:
 
             matched_question = None
 
@@ -4267,14 +4430,14 @@ def chat(message):
                 if len(w) > 0
             ]
 
-            min_match = SETTINGS.get(
-                "min_words_match",
-                2
+            min_match = SETTINGS.get("group_min_words_match", {}).get(
+                group_answer_key,
+                SETTINGS.get("min_words_match", 2)
             )
 
             if len(user_words) >= min_match:
 
-                if text_clean in ANSWERS["GLOBAL"]:
+                if text_clean in active_answers:
 
                     matched_question = (
                         text_clean
@@ -4282,7 +4445,7 @@ def chat(message):
 
                 else:
 
-                    for q in ANSWERS["GLOBAL"].keys():
+                    for q in active_answers.keys():
 
                         q_words = set(
                             re.findall(
@@ -4307,12 +4470,12 @@ def chat(message):
 
             if (
                 matched_question
-                and ANSWERS["GLOBAL"][
+                and active_answers[
                     matched_question
                 ]
             ):
 
-                responses = ANSWERS["GLOBAL"][
+                responses = active_answers[
                     matched_question
                 ]
 
@@ -4354,9 +4517,7 @@ def chat(message):
 
                     if not responses:
 
-                        del ANSWERS[
-                            "GLOBAL"
-                        ][
+                        del active_answers[
                             matched_question
                         ]
 
